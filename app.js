@@ -9,7 +9,7 @@
   // ---------------------------------------------------------------------------
   // Version (UPDATE VERSION HERE ONLY - Single Source of Truth)
   // ---------------------------------------------------------------------------
-  const APP_VERSION = '1.2.1';
+  const APP_VERSION = '1.3.0';
 
   const PRAKARANA_META = [
     null,
@@ -106,6 +106,9 @@
     currentSarga: 1,
     targetVerse: null,
     searchFilter: '',
+    translations: {},
+    translationsLoaded: false,
+    activeTranslationRef: null,
     fontSize: parseFloat(localStorage.getItem('mk_font_size') || '1.35'),
     theme: localStorage.getItem('mk_theme') || 'parchment'
   };
@@ -160,6 +163,17 @@
     el.infoModal = document.getElementById('info-modal');
     el.btnCloseModal = document.getElementById('btn-close-modal');
     el.btnModalDone = document.getElementById('btn-modal-done');
+
+    el.translationPanel = document.getElementById('translation-panel');
+    el.translationBackdrop = document.getElementById('translation-backdrop');
+    el.translationVerseRef = document.getElementById('translation-verse-ref');
+    el.translationAsciiRef = document.getElementById('translation-ascii-ref');
+    el.translationSanskritPreview = document.getElementById('translation-sanskrit-preview');
+    el.translationText = document.getElementById('translation-text');
+    el.btnCloseTranslation = document.getElementById('btn-close-translation');
+    el.btnCopyTranslation = document.getElementById('btn-copy-translation');
+    el.btnTrPrev = document.getElementById('btn-tr-prev');
+    el.btnTrNext = document.getElementById('btn-tr-next');
 
     // Populate version across UI (.app-version-badge in Info button & modal)
     document.querySelectorAll('.app-version-badge').forEach((badge) => {
@@ -348,7 +362,155 @@
 
       // Setup listeners
       setupEventListeners();
+
+      // Load English translations (Prakaraṇa 7) in the background
+      loadTranslations();
     }, 250);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Translations (English with parenthetical Sanskrit words)
+  // ---------------------------------------------------------------------------
+  async function loadTranslations() {
+    try {
+      const resp = await fetch('./translations_p7.json', { cache: 'no-cache' });
+      if (!resp.ok) {
+        throw new Error(`HTTP error ${resp.status}`);
+      }
+      const data = await resp.json();
+      if (data && typeof data === 'object') {
+        state.translations = data;
+        state.translationsLoaded = true;
+        // Re-render current view if any verse on screen now has a translation
+        if (state.currentPrakarana === 7 || (state.searchScope === 'all' && state.searchFilter.length > 0)) {
+          renderCurrentSarga();
+        }
+        if (state.activeTranslationRef && state.translations[state.activeTranslationRef]) {
+          const found = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
+          if (found) openTranslationPanel(found);
+        }
+      }
+    } catch (err) {
+      console.warn('[Mokṣopāya Reader] Could not load translations_p7.json:', err);
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatTranslationHtml(text) {
+    const escaped = escapeHtml(text);
+    // Highlight parenthetical Sanskrit words containing Devanagari
+    return escaped.replace(/\(([^()]*[\u0900-\u097F][^()]*)\)/g, '<span class="tr-sanskrit">($1)</span>');
+  }
+
+  function getAdjacentVerse(refAscii, delta) {
+    const idx = state.allVerses.findIndex(v => v.refAscii === refAscii);
+    if (idx === -1) return null;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= state.allVerses.length) return null;
+    const candidate = state.allVerses[nextIdx];
+    return state.translations[candidate.refAscii] ? candidate : null;
+  }
+
+  function updateActiveVerseHighlight() {
+    document.querySelectorAll('.verse-stanza.translation-active').forEach(node => {
+      node.classList.remove('translation-active');
+    });
+    if (state.activeTranslationRef) {
+      const parts = state.activeTranslationRef.split('.');
+      if (parts.length === 3) {
+        const activeEl = document.getElementById(`verse-${parts[0]}-${parts[1]}-${parts[2]}`);
+        if (activeEl) activeEl.classList.add('translation-active');
+      }
+    }
+  }
+
+  function openTranslationPanel(verseObj) {
+    if (!verseObj || !el.translationPanel) return;
+    const translation = state.translations[verseObj.refAscii];
+    if (!translation) return;
+
+    state.activeTranslationRef = verseObj.refAscii;
+    el.translationVerseRef.textContent = verseObj.refDev;
+    el.translationAsciiRef.textContent = verseObj.refAscii;
+    el.translationSanskritPreview.textContent = verseObj.fullText;
+    el.translationText.innerHTML = formatTranslationHtml(translation);
+
+    if (el.btnTrPrev) el.btnTrPrev.disabled = !getAdjacentVerse(verseObj.refAscii, -1);
+    if (el.btnTrNext) el.btnTrNext.disabled = !getAdjacentVerse(verseObj.refAscii, 1);
+
+    el.translationPanel.classList.add('open');
+    el.translationPanel.setAttribute('aria-hidden', 'false');
+    if (el.translationBackdrop) el.translationBackdrop.classList.remove('hidden');
+    document.body.classList.add('translation-open');
+
+    const body = el.translationPanel.querySelector('.translation-panel-body');
+    if (body) body.scrollTop = 0;
+
+    updateActiveVerseHighlight();
+  }
+
+  function closeTranslationPanel() {
+    if (!el.translationPanel) return;
+    state.activeTranslationRef = null;
+    el.translationPanel.classList.remove('open');
+    el.translationPanel.setAttribute('aria-hidden', 'true');
+    if (el.translationBackdrop) el.translationBackdrop.classList.add('hidden');
+    document.body.classList.remove('translation-open');
+    updateActiveVerseHighlight();
+  }
+
+  function stepTranslationVerse(delta) {
+    if (!state.activeTranslationRef) return;
+    const nextVerse = getAdjacentVerse(state.activeTranslationRef, delta);
+    if (!nextVerse) return;
+
+    const changedSarga = (nextVerse.p !== state.currentPrakarana || nextVerse.s !== state.currentSarga);
+    if (changedSarga && !(state.searchScope === 'all' && state.searchFilter.length > 0)) {
+      navigateTo(nextVerse.p, nextVerse.s);
+    }
+
+    openTranslationPanel(nextVerse);
+
+    setTimeout(() => {
+      const targetEl = document.getElementById(`verse-${nextVerse.p}-${nextVerse.s}-${nextVerse.vAscii}`);
+      if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, changedSarga ? 80 : 10);
+  }
+
+  function copyActiveTranslation() {
+    if (!state.activeTranslationRef) return;
+    const tr = state.translations[state.activeTranslationRef];
+    if (!tr) return;
+    const verseObj = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
+    const refLabel = verseObj ? verseObj.refDev : state.activeTranslationRef;
+    const textToCopy = `${verseObj ? verseObj.fullText + '\n\n' : ''}${tr}\n\n[मोक्षोपायः ${refLabel}]`;
+    navigator.clipboard.writeText(textToCopy).then(() => {
+      showToast(`अनुवादः प्रतिलिखितः (Translation ${state.activeTranslationRef} copied)`);
+    }).catch(() => {
+      showToast('Copy failed. Please copy manually.');
+    });
+  }
+
+  function bindVerseTranslationClick(stanza, verseObj) {
+    if (!state.translations[verseObj.refAscii]) return;
+    stanza.classList.add('has-translation');
+    if (state.activeTranslationRef === verseObj.refAscii) {
+      stanza.classList.add('translation-active');
+    }
+    stanza.setAttribute('title', 'Click for English translation');
+    stanza.addEventListener('click', (e) => {
+      if (e.target.closest('button') || e.target.closest('.verse-num')) return;
+      const sel = window.getSelection();
+      if (sel && sel.toString().trim().length > 0) return;
+      openTranslationPanel(verseObj);
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -477,11 +639,17 @@
           const renderedText = formatVerseLine(lineText, query);
 
           if (isLastLine) {
-            lineDiv.innerHTML = `${renderedText}<span class="verse-num" title="Verse ${verseObj.refDev} (${verseObj.refAscii}) • Click to copy link">॥${verseObj.refDev}॥</span>`;
+            const trBadge = state.translations[verseObj.refAscii]
+              ? `<span class="verse-translation-badge" title="Click verse for English translation">EN</span>`
+              : '';
+            lineDiv.innerHTML = `${renderedText}<span class="verse-num" title="Verse ${verseObj.refDev} (${verseObj.refAscii}) • Click to copy link">॥${verseObj.refDev}॥</span>${trBadge}`;
 
             const numSpan = lineDiv.querySelector('.verse-num');
             if (numSpan) {
-              numSpan.addEventListener('click', () => copyVerseLink(verseObj));
+              numSpan.addEventListener('click', (e) => {
+                e.stopPropagation();
+                copyVerseLink(verseObj);
+              });
             }
           } else {
             lineDiv.innerHTML = renderedText;
@@ -519,6 +687,7 @@
 
         stanza.appendChild(linesContainer);
         stanza.appendChild(actions);
+        bindVerseTranslationClick(stanza, verseObj);
         fragment.appendChild(stanza);
       });
 
@@ -631,11 +800,17 @@
         const renderedText = formatVerseLine(lineText, query);
 
         if (isLastLine) {
-          lineDiv.innerHTML = `${renderedText}<span class="verse-num" title="Verse ${verseObj.refDev} (${verseObj.refAscii}) • Click to copy link">॥${verseObj.refDev}॥</span>`;
+          const trBadge = state.translations[verseObj.refAscii]
+            ? `<span class="verse-translation-badge" title="Click verse for English translation">EN</span>`
+            : '';
+          lineDiv.innerHTML = `${renderedText}<span class="verse-num" title="Verse ${verseObj.refDev} (${verseObj.refAscii}) • Click to copy link">॥${verseObj.refDev}॥</span>${trBadge}`;
 
           const numSpan = lineDiv.querySelector('.verse-num');
           if (numSpan) {
-            numSpan.addEventListener('click', () => copyVerseLink(verseObj));
+            numSpan.addEventListener('click', (e) => {
+              e.stopPropagation();
+              copyVerseLink(verseObj);
+            });
           }
         } else {
           lineDiv.innerHTML = renderedText;
@@ -674,6 +849,7 @@
       stanza.appendChild(contextHeader);
       stanza.appendChild(linesContainer);
       stanza.appendChild(actions);
+      bindVerseTranslationClick(stanza, verseObj);
       fragment.appendChild(stanza);
     }
 
@@ -1076,6 +1252,23 @@
       if (e.target === el.infoModal) el.infoModal.classList.add('hidden');
     });
 
+    // Translation panel
+    if (el.btnCloseTranslation) {
+      el.btnCloseTranslation.addEventListener('click', closeTranslationPanel);
+    }
+    if (el.translationBackdrop) {
+      el.translationBackdrop.addEventListener('click', closeTranslationPanel);
+    }
+    if (el.btnCopyTranslation) {
+      el.btnCopyTranslation.addEventListener('click', copyActiveTranslation);
+    }
+    if (el.btnTrPrev) {
+      el.btnTrPrev.addEventListener('click', () => stepTranslationVerse(-1));
+    }
+    if (el.btnTrNext) {
+      el.btnTrNext.addEventListener('click', () => stepTranslationVerse(1));
+    }
+
     const btnForceReload = document.getElementById('btn-force-reload-data');
     if (btnForceReload) {
       btnForceReload.addEventListener('click', async () => {
@@ -1130,6 +1323,7 @@
         setTheme(themes[nextIdx]);
       } else if (e.key === 'Escape') {
         el.infoModal.classList.add('hidden');
+        closeTranslationPanel();
       }
     });
   }

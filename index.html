@@ -179,6 +179,33 @@
     </div>
   </main>
 
+  <!-- Right-Side Translation Panel -->
+  <div id="translation-backdrop" class="translation-backdrop hidden" aria-hidden="true"></div>
+  <aside id="translation-panel" class="translation-panel" aria-label="Verse English Translation" aria-hidden="true">
+    <div class="translation-panel-header">
+      <div class="translation-header-title">
+        <span class="translation-eyebrow">English Translation</span>
+        <span id="translation-verse-ref" class="translation-ref-pill">७.१.१</span>
+      </div>
+      <div class="translation-header-actions">
+        <button id="btn-copy-translation" class="btn btn-icon btn-subtle translation-icon-btn" title="Copy translation" aria-label="Copy translation">📋</button>
+        <button id="btn-close-translation" class="btn btn-icon btn-subtle translation-icon-btn" title="Close translation panel (Esc)" aria-label="Close translation panel">✕</button>
+      </div>
+    </div>
+
+    <div class="translation-panel-body">
+      <div id="translation-sanskrit-preview" class="translation-sanskrit-box" lang="sa"></div>
+      <div class="translation-divider" aria-hidden="true">❖</div>
+      <div id="translation-text" class="translation-text"></div>
+    </div>
+
+    <div class="translation-panel-footer">
+      <button id="btn-tr-prev" class="btn btn-sm btn-subtle" aria-label="Previous translated verse">← Prev</button>
+      <span id="translation-ascii-ref" class="translation-ascii-label">7.1.1</span>
+      <button id="btn-tr-next" class="btn btn-sm btn-subtle" aria-label="Next translated verse">Next →</button>
+    </div>
+  </aside>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite">
     <span id="toast-message">श्लोकः प्रतिलिखितः (Verse copied)</span>
