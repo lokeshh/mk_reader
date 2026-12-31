@@ -9,7 +9,7 @@
   // ---------------------------------------------------------------------------
   // Version (UPDATE VERSION HERE ONLY - Single Source of Truth)
   // ---------------------------------------------------------------------------
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
 
   const PRAKARANA_META = [
     null,
@@ -106,8 +106,9 @@
     currentSarga: 1,
     targetVerse: null,
     searchFilter: '',
-    translations: {},
+    translations: { en: {}, hi: {} },
     translationsLoaded: false,
+    translationLang: localStorage.getItem('mk_tr_lang') === 'hi' ? 'hi' : 'en',
     activeTranslationRef: null,
     fontSize: parseFloat(localStorage.getItem('mk_font_size') || '1.35'),
     theme: localStorage.getItem('mk_theme') || 'parchment'
@@ -166,6 +167,10 @@
 
     el.translationPanel = document.getElementById('translation-panel');
     el.translationBackdrop = document.getElementById('translation-backdrop');
+    el.translationEyebrow = document.getElementById('translation-eyebrow');
+    el.translationLangSwitch = document.getElementById('translation-lang-switch');
+    el.btnLangEn = document.getElementById('btn-lang-en');
+    el.btnLangHi = document.getElementById('btn-lang-hi');
     el.translationVerseRef = document.getElementById('translation-verse-ref');
     el.translationAsciiRef = document.getElementById('translation-ascii-ref');
     el.translationSanskritPreview = document.getElementById('translation-sanskrit-preview');
@@ -369,29 +374,84 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Translations (English with parenthetical Sanskrit words)
+  // Translations (English & Hindi with parenthetical Sanskrit words)
   // ---------------------------------------------------------------------------
+  function hasTranslation(refAscii) {
+    return Boolean(state.translations.en[refAscii] || state.translations.hi[refAscii]);
+  }
+
+  function getTranslation(refAscii, lang = state.translationLang) {
+    const bucket = state.translations[lang] || {};
+    return bucket[refAscii] || null;
+  }
+
+  function updateTranslationLangUI() {
+    const isHi = state.translationLang === 'hi';
+    if (el.translationLangSwitch) {
+      el.translationLangSwitch.classList.toggle('lang-hi', isHi);
+    }
+    if (el.btnLangEn) {
+      el.btnLangEn.classList.toggle('active', !isHi);
+      el.btnLangEn.setAttribute('aria-checked', String(!isHi));
+    }
+    if (el.btnLangHi) {
+      el.btnLangHi.classList.toggle('active', isHi);
+      el.btnLangHi.setAttribute('aria-checked', String(isHi));
+    }
+    if (el.translationEyebrow) {
+      el.translationEyebrow.textContent = isHi ? 'हिन्दी अनुवाद' : 'English Translation';
+    }
+    if (el.translationText) {
+      el.translationText.classList.toggle('lang-hi', isHi);
+      el.translationText.setAttribute('lang', isHi ? 'hi' : 'en');
+    }
+  }
+
+  function setTranslationLang(lang) {
+    const nextLang = lang === 'hi' ? 'hi' : 'en';
+    state.translationLang = nextLang;
+    localStorage.setItem('mk_tr_lang', nextLang);
+    updateTranslationLangUI();
+
+    if (state.activeTranslationRef) {
+      const found = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
+      if (found) openTranslationPanel(found, { preserveScroll: true });
+    }
+  }
+
   async function loadTranslations() {
-    try {
-      const resp = await fetch('./translations_p7.json', { cache: 'no-cache' });
-      if (!resp.ok) {
-        throw new Error(`HTTP error ${resp.status}`);
-      }
-      const data = await resp.json();
-      if (data && typeof data === 'object') {
-        state.translations = data;
-        state.translationsLoaded = true;
-        // Re-render current view if any verse on screen now has a translation
-        if (state.currentPrakarana === 7 || (state.searchScope === 'all' && state.searchFilter.length > 0)) {
-          renderCurrentSarga();
-        }
-        if (state.activeTranslationRef && state.translations[state.activeTranslationRef]) {
-          const found = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
-          if (found) openTranslationPanel(found);
-        }
-      }
-    } catch (err) {
-      console.warn('[Mokṣopāya Reader] Could not load translations_p7.json:', err);
+    const [enRes, hiRes] = await Promise.allSettled([
+      fetch('./translations_p7.json', { cache: 'no-cache' }).then(r => {
+        if (!r.ok) throw new Error(`HTTP error ${r.status}`);
+        return r.json();
+      }),
+      fetch('./translations_p7_hi.json', { cache: 'no-cache' }).then(r => {
+        if (!r.ok) throw new Error(`HTTP error ${r.status}`);
+        return r.json();
+      })
+    ]);
+
+    if (enRes.status === 'fulfilled' && enRes.value && typeof enRes.value === 'object') {
+      state.translations.en = enRes.value;
+    } else if (enRes.status === 'rejected') {
+      console.warn('[Mokṣopāya Reader] Could not load translations_p7.json:', enRes.reason);
+    }
+
+    if (hiRes.status === 'fulfilled' && hiRes.value && typeof hiRes.value === 'object') {
+      state.translations.hi = hiRes.value;
+    } else if (hiRes.status === 'rejected') {
+      console.warn('[Mokṣopāya Reader] Could not load translations_p7_hi.json:', hiRes.reason);
+    }
+
+    state.translationsLoaded = true;
+    updateTranslationLangUI();
+
+    if (state.currentPrakarana === 7 || (state.searchScope === 'all' && state.searchFilter.length > 0)) {
+      renderCurrentSarga();
+    }
+    if (state.activeTranslationRef && hasTranslation(state.activeTranslationRef)) {
+      const found = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
+      if (found) openTranslationPanel(found);
     }
   }
 
@@ -415,7 +475,7 @@
     const nextIdx = idx + delta;
     if (nextIdx < 0 || nextIdx >= state.allVerses.length) return null;
     const candidate = state.allVerses[nextIdx];
-    return state.translations[candidate.refAscii] ? candidate : null;
+    return hasTranslation(candidate.refAscii) ? candidate : null;
   }
 
   function updateActiveVerseHighlight() {
@@ -431,10 +491,23 @@
     }
   }
 
-  function openTranslationPanel(verseObj) {
+  function openTranslationPanel(verseObj, options = {}) {
     if (!verseObj || !el.translationPanel) return;
-    const translation = state.translations[verseObj.refAscii];
+    if (!hasTranslation(verseObj.refAscii)) return;
+
+    const hasEn = Boolean(getTranslation(verseObj.refAscii, 'en'));
+    const hasHi = Boolean(getTranslation(verseObj.refAscii, 'hi'));
+    if (state.translationLang === 'hi' && !hasHi && hasEn) {
+      state.translationLang = 'en';
+    } else if (state.translationLang === 'en' && !hasEn && hasHi) {
+      state.translationLang = 'hi';
+    }
+    const translation = getTranslation(verseObj.refAscii, state.translationLang);
     if (!translation) return;
+
+    if (el.btnLangEn) el.btnLangEn.disabled = !hasEn;
+    if (el.btnLangHi) el.btnLangHi.disabled = !hasHi;
+    updateTranslationLangUI();
 
     state.activeTranslationRef = verseObj.refAscii;
     el.translationVerseRef.textContent = verseObj.refDev;
@@ -450,8 +523,10 @@
     if (el.translationBackdrop) el.translationBackdrop.classList.remove('hidden');
     document.body.classList.add('translation-open');
 
-    const body = el.translationPanel.querySelector('.translation-panel-body');
-    if (body) body.scrollTop = 0;
+    if (!options.preserveScroll) {
+      const body = el.translationPanel.querySelector('.translation-panel-body');
+      if (body) body.scrollTop = 0;
+    }
 
     updateActiveVerseHighlight();
   }
@@ -486,25 +561,27 @@
 
   function copyActiveTranslation() {
     if (!state.activeTranslationRef) return;
-    const tr = state.translations[state.activeTranslationRef];
+    const lang = state.translationLang;
+    const tr = getTranslation(state.activeTranslationRef, lang);
     if (!tr) return;
     const verseObj = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
     const refLabel = verseObj ? verseObj.refDev : state.activeTranslationRef;
     const textToCopy = `${verseObj ? verseObj.fullText + '\n\n' : ''}${tr}\n\n[मोक्षोपायः ${refLabel}]`;
+    const langLabel = lang === 'hi' ? 'हिन्दी अनुवाद' : 'English translation';
     navigator.clipboard.writeText(textToCopy).then(() => {
-      showToast(`अनुवादः प्रतिलिखितः (Translation ${state.activeTranslationRef} copied)`);
+      showToast(`अनुवादः प्रतिलिखितः (${langLabel} ${state.activeTranslationRef} copied)`);
     }).catch(() => {
       showToast('Copy failed. Please copy manually.');
     });
   }
 
   function bindVerseTranslationClick(stanza, verseObj) {
-    if (!state.translations[verseObj.refAscii]) return;
+    if (!hasTranslation(verseObj.refAscii)) return;
     stanza.classList.add('has-translation');
     if (state.activeTranslationRef === verseObj.refAscii) {
       stanza.classList.add('translation-active');
     }
-    stanza.setAttribute('title', 'Click for English translation');
+    stanza.setAttribute('title', 'Click for English / Hindi translation');
     stanza.addEventListener('click', (e) => {
       if (e.target.closest('button') || e.target.closest('.verse-num')) return;
       const sel = window.getSelection();
@@ -639,8 +716,8 @@
           const renderedText = formatVerseLine(lineText, query);
 
           if (isLastLine) {
-            const trBadge = state.translations[verseObj.refAscii]
-              ? `<span class="verse-translation-badge" title="Click verse for English translation">EN</span>`
+            const trBadge = hasTranslation(verseObj.refAscii)
+              ? `<span class="verse-translation-badge" title="Click verse for English / Hindi translation">अर्थ</span>`
               : '';
             lineDiv.innerHTML = `${renderedText}<span class="verse-num" title="Verse ${verseObj.refDev} (${verseObj.refAscii}) • Click to copy link">॥${verseObj.refDev}॥</span>${trBadge}`;
 
@@ -800,8 +877,8 @@
         const renderedText = formatVerseLine(lineText, query);
 
         if (isLastLine) {
-          const trBadge = state.translations[verseObj.refAscii]
-            ? `<span class="verse-translation-badge" title="Click verse for English translation">EN</span>`
+          const trBadge = hasTranslation(verseObj.refAscii)
+            ? `<span class="verse-translation-badge" title="Click verse for English / Hindi translation">अर्थ</span>`
             : '';
           lineDiv.innerHTML = `${renderedText}<span class="verse-num" title="Verse ${verseObj.refDev} (${verseObj.refAscii}) • Click to copy link">॥${verseObj.refDev}॥</span>${trBadge}`;
 
@@ -1267,6 +1344,12 @@
     }
     if (el.btnTrNext) {
       el.btnTrNext.addEventListener('click', () => stepTranslationVerse(1));
+    }
+    if (el.btnLangEn) {
+      el.btnLangEn.addEventListener('click', () => setTranslationLang('en'));
+    }
+    if (el.btnLangHi) {
+      el.btnLangHi.addEventListener('click', () => setTranslationLang('hi'));
     }
 
     const btnForceReload = document.getElementById('btn-force-reload-data');

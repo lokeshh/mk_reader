@@ -876,18 +876,16 @@ body {
   display: inline-flex;
   align-items: center;
   margin-left: 8px;
-  padding: 1px 6px;
-  font-family: var(--font-ui);
-  font-size: 0.62rem;
+  padding: 1px 7px;
+  font-family: var(--font-sanskrit), var(--font-ui);
+  font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-accent);
   background-color: var(--bg-accent-subtle);
   border: 1px solid var(--border-accent);
   border-radius: var(--radius-full);
   vertical-align: middle;
-  opacity: 0.7;
+  opacity: 0.72;
   transition: opacity var(--transition-fast);
   -webkit-text-stroke: 0;
 }
@@ -1394,6 +1392,79 @@ body.translation-open .app-main {
   color: var(--text-main);
 }
 
+.translation-lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.translation-lang-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  max-width: 240px;
+  background-color: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 3px;
+  user-select: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.lang-switch-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  background-color: var(--primary);
+  border-radius: var(--radius-full);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.1);
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.translation-lang-switch.lang-hi .lang-switch-thumb {
+  transform: translateX(100%);
+}
+
+.lang-btn {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 0;
+  background: none;
+  border: none;
+  font-family: var(--font-ui), var(--font-sanskrit);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: color 0.18s ease, opacity 0.18s ease;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lang-btn:hover:not(:disabled) {
+  color: var(--text-main);
+}
+
+.lang-btn.active {
+  color: var(--primary-contrast);
+  font-weight: 700;
+}
+
+.lang-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .translation-panel-body {
   flex: 1;
   overflow-y: auto;
@@ -1428,6 +1499,12 @@ body.translation-open .app-main {
   line-height: 1.85;
   color: var(--text-main);
   letter-spacing: 0.005em;
+}
+
+.translation-text.lang-hi {
+  font-family: 'Noto Serif Devanagari', var(--font-sanskrit), var(--font-ui);
+  font-size: 1.06rem;
+  line-height: 1.95;
 }
 
 .translation-text .tr-sanskrit {

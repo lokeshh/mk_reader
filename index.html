@@ -181,15 +181,23 @@
 
   <!-- Right-Side Translation Panel -->
   <div id="translation-backdrop" class="translation-backdrop hidden" aria-hidden="true"></div>
-  <aside id="translation-panel" class="translation-panel" aria-label="Verse English Translation" aria-hidden="true">
+  <aside id="translation-panel" class="translation-panel" aria-label="Verse Translation" aria-hidden="true">
     <div class="translation-panel-header">
       <div class="translation-header-title">
-        <span class="translation-eyebrow">English Translation</span>
+        <span id="translation-eyebrow" class="translation-eyebrow">English Translation</span>
         <span id="translation-verse-ref" class="translation-ref-pill">७.१.१</span>
       </div>
       <div class="translation-header-actions">
         <button id="btn-copy-translation" class="btn btn-icon btn-subtle translation-icon-btn" title="Copy translation" aria-label="Copy translation">📋</button>
         <button id="btn-close-translation" class="btn btn-icon btn-subtle translation-icon-btn" title="Close translation panel (Esc)" aria-label="Close translation panel">✕</button>
+      </div>
+    </div>
+
+    <div class="translation-lang-bar">
+      <div class="translation-lang-switch" id="translation-lang-switch" role="radiogroup" aria-label="Translation language">
+        <div class="lang-switch-thumb" aria-hidden="true"></div>
+        <button type="button" id="btn-lang-en" class="lang-btn active" role="radio" aria-checked="true" data-lang="en">English</button>
+        <button type="button" id="btn-lang-hi" class="lang-btn" role="radio" aria-checked="false" data-lang="hi">हिन्दी</button>
       </div>
     </div>
 
