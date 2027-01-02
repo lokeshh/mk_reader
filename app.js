@@ -9,7 +9,7 @@
   // ---------------------------------------------------------------------------
   // Version (UPDATE VERSION HERE ONLY - Single Source of Truth)
   // ---------------------------------------------------------------------------
-  const APP_VERSION = '2.0.0';
+  const APP_VERSION = '2.0.1';
 
   const PRAKARANA_META = [
     null,
@@ -208,8 +208,18 @@
     return getVerseLines(verseObj).join('\n');
   }
 
-  function getVerseSearchText(verseObj) {
-    return state.separatorMode === 'space' ? verseObj.searchSpace : verseObj.searchSep;
+  function verseMatchesQuery(verseObj, query, queryInfo) {
+    if (queryInfo.raw.length > 0) {
+      if (state.separatorMode === 'space') {
+        if (verseObj.searchSpace.includes(queryInfo.raw) ||
+            (queryInfo.joined.length > 0 && verseObj.searchSpaceJoined.includes(queryInfo.joined))) {
+          return true;
+        }
+      } else if (verseObj.searchSep.includes(queryInfo.raw)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function buildDatabaseFromJson(records) {
@@ -252,7 +262,8 @@
           sep: sepLines,
           space: spaceLines,
           searchSep: normalizeForSearch(sepFull),
-          searchSpace: spaceFull.toLowerCase()
+          searchSpace: normalizeSpaceSearch(spaceFull, false),
+          searchSpaceJoined: normalizeSpaceSearch(spaceFull, true)
         };
 
         database[pNum][sNum].push(verseObj);
@@ -701,9 +712,9 @@
     let displayVerses = verses;
 
     if (query) {
-      const q = normalizeForSearch(query);
+      const queryInfo = prepareSearchQuery(query);
       displayVerses = verses.filter(v =>
-        (q.length > 0 && getVerseSearchText(v).includes(q)) ||
+        verseMatchesQuery(v, query, queryInfo) ||
         v.v === query ||
         v.vAscii === query
       );
@@ -836,11 +847,11 @@
   // Global Text Search (Across all 29,908 verses in all 7 Books)
   // ---------------------------------------------------------------------------
   function renderGlobalSearchResults(query) {
-    const q = normalizeForSearch(query);
+    const queryInfo = prepareSearchQuery(query);
 
-    // Fast scanning across all 29,908 verses (ignoring 𑇈 separator)
+    // Fast scanning across all 29,908 verses (ignoring 𑇈 in sep mode, spaces + ्+vowel in space mode)
     const matches = state.allVerses.filter(v =>
-      (q.length > 0 && getVerseSearchText(v).includes(q)) ||
+      verseMatchesQuery(v, query, queryInfo) ||
       v.refAscii === query ||
       v.refDev === query ||
       v.vAscii === query ||
@@ -1004,9 +1015,114 @@
   }
 
   const SEARCH_SEP_REGEX = /\u{111C8}/gu;
+  const VIRAMA = '\u094D';
+  const VOWEL_TO_MATRA = {
+    '\u0905': '',       // अ
+    '\u0906': '\u093E', // आ -> ा
+    '\u0907': '\u093F', // इ -> ि
+    '\u0908': '\u0940', // ई -> ी
+    '\u0909': '\u0941', // उ -> ु
+    '\u090A': '\u0942', // ऊ -> ू
+    '\u090B': '\u0943', // ऋ -> ृ
+    '\u0960': '\u0944', // ॠ -> ॄ
+    '\u090C': '\u0962', // ऌ -> ॢ
+    '\u0961': '\u0963', // ॡ -> ॣ
+    '\u090F': '\u0947', // ए -> े
+    '\u0910': '\u0948', // ऐ -> ै
+    '\u0913': '\u094B', // ओ -> ो
+    '\u0914': '\u094C'  // औ -> ौ
+  };
 
   function normalizeForSearch(text) {
     return String(text).replace(SEARCH_SEP_REGEX, '').toLowerCase();
+  }
+
+  function buildSpaceNormIndex(text, coalesce) {
+    const str = String(text);
+    const len = str.length;
+    let norm = '';
+    const spans = [];
+
+    let i = 0;
+    while (i < len) {
+      const cp = str.codePointAt(i);
+      const ch = String.fromCodePoint(cp);
+      const chLen = ch.length;
+
+      if (ch === ' ') {
+        i += chLen;
+        continue;
+      }
+
+      if (coalesce && ch === VIRAMA) {
+        let j = i + chLen;
+        while (j < len && str[j] === ' ') j++;
+        if (j < len && Object.prototype.hasOwnProperty.call(VOWEL_TO_MATRA, str[j])) {
+          const matra = VOWEL_TO_MATRA[str[j]];
+          if (matra) {
+            norm += matra;
+            spans.push([i, j + 1]);
+          }
+          i = j + 1;
+          continue;
+        }
+      }
+
+      const lower = ch.toLowerCase();
+      for (const lc of lower) {
+        norm += lc;
+        spans.push([i, i + chLen]);
+      }
+      i += chLen;
+    }
+
+    return { norm, spans };
+  }
+
+  function normalizeSpaceSearch(text, coalesce) {
+    return buildSpaceNormIndex(text, coalesce).norm;
+  }
+
+  function prepareSearchQuery(query) {
+    if (state.separatorMode === 'space') {
+      return {
+        raw: normalizeSpaceSearch(query, false),
+        joined: normalizeSpaceSearch(query, true)
+      };
+    }
+    const norm = normalizeForSearch(query);
+    return { raw: norm, joined: norm };
+  }
+
+  function findNormRanges(index, needle) {
+    const ranges = [];
+    if (!needle) return ranges;
+    let pos = 0;
+    while (pos <= index.norm.length - needle.length) {
+      const idx = index.norm.indexOf(needle, pos);
+      if (idx === -1) break;
+      const start = index.spans[idx][0];
+      const end = index.spans[idx + needle.length - 1][1];
+      ranges.push([start, end]);
+      pos = idx + needle.length;
+    }
+    return ranges;
+  }
+
+  function mergeRanges(ranges) {
+    if (ranges.length <= 1) return ranges;
+    ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = [ranges[0]];
+    for (let i = 1; i < ranges.length; i++) {
+      const prev = merged[merged.length - 1];
+      const curr = ranges[i];
+      if (curr[0] <= prev[1]) {
+        if (curr[1] > prev[1]) prev[1] = curr[1];
+      } else {
+        merged.push(curr);
+      }
+    }
+    return merged;
   }
 
   function formatVerseLine(lineText, query) {
@@ -1018,6 +1134,31 @@
   }
 
   function highlightMatch(text, query) {
+    if (state.separatorMode === 'space') {
+      const qRaw = normalizeSpaceSearch(query, false);
+      const qJoin = normalizeSpaceSearch(query, true);
+      if (!qRaw && !qJoin) return text;
+
+      const ranges = [];
+      if (qRaw) {
+        ranges.push(...findNormRanges(buildSpaceNormIndex(text, false), qRaw));
+      }
+      if (qJoin) {
+        ranges.push(...findNormRanges(buildSpaceNormIndex(text, true), qJoin));
+      }
+      if (ranges.length === 0) return text;
+
+      const merged = mergeRanges(ranges);
+      let out = '';
+      let cursor = 0;
+      for (const [start, end] of merged) {
+        out += text.slice(cursor, start) + `<mark class="search-match">${text.slice(start, end)}</mark>`;
+        cursor = end;
+      }
+      out += text.slice(cursor);
+      return out;
+    }
+
     const stripped = String(query).replace(SEARCH_SEP_REGEX, '');
     if (!stripped) return text;
     const chars = Array.from(stripped).map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
