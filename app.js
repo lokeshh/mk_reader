@@ -9,7 +9,7 @@
   // ---------------------------------------------------------------------------
   // Version (UPDATE VERSION HERE ONLY - Single Source of Truth)
   // ---------------------------------------------------------------------------
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '2.0.0';
 
   const PRAKARANA_META = [
     null,
@@ -38,7 +38,9 @@
   // ---------------------------------------------------------------------------
   const DB_NAME = 'mokshopaya_reader_db';
   const DB_STORE = 'text_store';
-  const DB_KEY = 'mk_data_raw';
+  const DATA_URL = './mk_data.json';
+  const DB_KEY = 'mk_data_json_raw';
+  const FP_KEY = 'mk_data_json_fingerprint';
 
   function openDatabase() {
     return new Promise((resolve, reject) => {
@@ -76,7 +78,7 @@
       const store = tx.objectStore(DB_STORE);
       store.put(text, DB_KEY);
     } catch (e) {
-      console.warn('Could not cache text in IndexedDB:', e);
+      console.warn('Could not cache data in IndexedDB:', e);
     }
   }
 
@@ -86,9 +88,13 @@
       const tx = db.transaction(DB_STORE, 'readwrite');
       const store = tx.objectStore(DB_STORE);
       store.delete(DB_KEY);
+      store.delete('mk_data_raw');
+      store.delete('mk_data_space_raw');
+      localStorage.removeItem(FP_KEY);
       localStorage.removeItem('mk_data_fingerprint');
+      localStorage.removeItem('mk_data_space_fingerprint');
     } catch (e) {
-      console.warn('Could not clear cached text in IndexedDB:', e);
+      console.warn('Could not clear cached data in IndexedDB:', e);
     }
   }
 
@@ -99,6 +105,7 @@
     // Parsed database: prakarana -> sarga -> array of verses
     data: {},
     allVerses: [], // Flat index of all 29,908 verses for global search
+    separatorMode: localStorage.getItem('mk_separator_mode') === 'space' ? 'space' : 'separator',
     searchScope: 'sarga', // 'sarga' or 'all'
     globalMatches: [],
     globalDisplayLimit: 60,
@@ -134,6 +141,9 @@
     el.scopeSargaBtn = document.getElementById('scope-sarga-btn');
     el.scopeAllBtn = document.getElementById('scope-all-btn');
 
+    el.separatorSlider = document.getElementById('separator-slider');
+    el.sepGlyphBtn = document.getElementById('sep-glyph-btn');
+    el.sepSpaceBtn = document.getElementById('sep-space-btn');
     el.btnFontDec = document.getElementById('btn-font-dec');
     el.btnFontInc = document.getElementById('btn-font-inc');
     el.btnThemeToggle = document.getElementById('btn-theme-toggle');
@@ -187,70 +197,70 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Data Parser Engine
+  // Data Parser Engine (mk_data.json)
   // ---------------------------------------------------------------------------
-  function parseMokshopayaText(rawText) {
-    const lines = rawText.split(/\r?\n/);
+  function getVerseLines(verseObj) {
+    const bodyLines = state.separatorMode === 'space' ? verseObj.space : verseObj.sep;
+    return verseObj.speaker ? [verseObj.speaker, ...bodyLines] : bodyLines;
+  }
+
+  function getVerseFullText(verseObj) {
+    return getVerseLines(verseObj).join('\n');
+  }
+
+  function getVerseSearchText(verseObj) {
+    return state.separatorMode === 'space' ? verseObj.searchSpace : verseObj.searchSep;
+  }
+
+  function buildDatabaseFromJson(records) {
     const database = {};
-    state.allVerses = [];
+    const allVerses = [];
 
     for (let p = 1; p <= 7; p++) {
       database[p] = {};
     }
 
-    const markerRegex = /॥\s*([०-९0-9]+)[.।]([०-९0-9]+)[.।]([^\s॥]+)\s*॥$/;
-    let verseLinesBuffer = [];
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      const pNum = rec.p;
+      const sNum = rec.s;
+      const vRaw = rec.v;
+      const vAscii = toAsciiNum(vRaw);
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line || line === '***' || line === 'मोक्षोपायाः खिलाः') {
-        continue;
-      }
-
-      verseLinesBuffer.push(line);
-
-      const match = line.match(markerRegex);
-      if (match) {
-        const pNum = parseInt(toAsciiNum(match[1]), 10);
-        const sNum = parseInt(toAsciiNum(match[2]), 10);
-        const vRaw = match[3];
-        const vAscii = toAsciiNum(vRaw);
-
-        if (pNum >= 1 && pNum <= 7) {
-          if (!database[pNum][sNum]) {
-            database[pNum][sNum] = [];
-          }
-
-          const devRef = `${toDevanagariNum(pNum)}.${toDevanagariNum(sNum)}.${vRaw}`;
-          const asciiRef = `${pNum}.${sNum}.${vAscii}`;
-
-          // Clean lines: strip the trailing verse marker tag from the last line so
-          // metadata tags (and their leading space) never leak into search or display
-          const cleanLines = [...verseLinesBuffer];
-          const lastIdx = cleanLines.length - 1;
-          cleanLines[lastIdx] = cleanLines[lastIdx].replace(/\s*॥\s*[०-९0-9]+[.।][०-९0-9]+[.।][^\s॥]+\s*॥\s*$/, '').trimEnd();
-          const cleanFullText = cleanLines.join('\n');
-
-          const verseObj = {
-            p: pNum,
-            s: sNum,
-            v: vRaw,
-            vAscii: vAscii,
-            refDev: devRef,
-            refAscii: asciiRef,
-            lines: cleanLines,
-            fullText: cleanFullText
-          };
-
-          database[pNum][sNum].push(verseObj);
-          state.allVerses.push(verseObj);
+      if (pNum >= 1 && pNum <= 7) {
+        if (!database[pNum][sNum]) {
+          database[pNum][sNum] = [];
         }
 
-        verseLinesBuffer = [];
+        const devRef = `${toDevanagariNum(pNum)}.${toDevanagariNum(sNum)}.${vRaw}`;
+        const asciiRef = `${pNum}.${sNum}.${vAscii}`;
+        const sepLines = Array.isArray(rec.sep) ? rec.sep : [];
+        const spaceLines = Array.isArray(rec.space) ? rec.space : sepLines;
+        const speaker = rec.speaker || null;
+
+        const sepFull = (speaker ? [speaker, ...sepLines] : sepLines).join('\n');
+        const spaceFull = (speaker ? [speaker, ...spaceLines] : spaceLines).join('\n');
+
+        const verseObj = {
+          p: pNum,
+          s: sNum,
+          v: vRaw,
+          vAscii: vAscii,
+          refDev: devRef,
+          refAscii: asciiRef,
+          speaker: speaker,
+          sep: sepLines,
+          space: spaceLines,
+          searchSep: normalizeForSearch(sepFull),
+          searchSpace: spaceFull.toLowerCase()
+        };
+
+        database[pNum][sNum].push(verseObj);
+        allVerses.push(verseObj);
       }
     }
 
-    return database;
+    return { database, allVerses };
   }
 
   function extractFingerprint(response) {
@@ -265,22 +275,51 @@
   // ---------------------------------------------------------------------------
   // Loader & Initialization
   // ---------------------------------------------------------------------------
+  function updateSeparatorUI() {
+    const isSpace = state.separatorMode === 'space';
+    if (el.separatorSlider) {
+      el.separatorSlider.classList.toggle('sep-space', isSpace);
+    }
+    if (el.sepGlyphBtn) {
+      el.sepGlyphBtn.classList.toggle('active', !isSpace);
+      el.sepGlyphBtn.setAttribute('aria-checked', String(!isSpace));
+    }
+    if (el.sepSpaceBtn) {
+      el.sepSpaceBtn.classList.toggle('active', isSpace);
+      el.sepSpaceBtn.setAttribute('aria-checked', String(isSpace));
+    }
+  }
+
+  function setSeparatorMode(mode) {
+    const targetMode = mode === 'space' ? 'space' : 'separator';
+    if (targetMode === state.separatorMode) return;
+
+    state.separatorMode = targetMode;
+    localStorage.setItem('mk_separator_mode', targetMode);
+    updateSeparatorUI();
+    renderCurrentSarga();
+
+    if (state.activeTranslationRef) {
+      const activeVerse = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
+      if (activeVerse) openTranslationPanel(activeVerse, { preserveScroll: true });
+    }
+    showToast(targetMode === 'space' ? 'विभाजकः: रिक्तस्थानम् (Space)' : 'विभाजकः: 𑇈');
+  }
+
   async function loadData() {
+    updateSeparatorUI();
     updateLoader(15, 'Checking local cache...');
 
-    // 1. Check local IndexedDB cache & stored server fingerprint
-    let text = await getCachedText();
-    const cachedFingerprint = localStorage.getItem('mk_data_fingerprint');
+    let rawJson = await getCachedText();
+    const cachedFingerprint = localStorage.getItem(FP_KEY);
     let isCacheValid = false;
 
-    if (text && cachedFingerprint) {
+    if (rawJson && cachedFingerprint) {
       updateLoader(25, 'Checking for sacred text updates...');
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 2500);
-
-        // Fast HEAD request to check ETag / Last-Modified / Length without downloading 7.8MB
-        const headResp = await fetch('./mk_data.txt', {
+        const headResp = await fetch(DATA_URL, {
           method: 'HEAD',
           cache: 'no-cache',
           signal: controller.signal
@@ -289,59 +328,65 @@
 
         if (headResp.ok) {
           const remoteFingerprint = extractFingerprint(headResp);
-
           if (remoteFingerprint && remoteFingerprint === cachedFingerprint) {
             isCacheValid = true;
           } else {
-            console.log('[Mokṣopāya Reader] Fresh version of mk_data.txt detected on server:', { cached: cachedFingerprint, remote: remoteFingerprint });
+            console.log('[Mokṣopāya Reader] Fresh version of mk_data.json detected:', { cached: cachedFingerprint, remote: remoteFingerprint });
           }
         }
       } catch (err) {
-        // Network timeout / offline / file:// protocol - fall back safely to cached text
-        console.warn('Freshness check skipped (offline or timeout), using cached text:', err);
+        console.warn('Freshness check skipped (offline or timeout), using cached data:', err);
         isCacheValid = true;
       }
     }
 
     if (isCacheValid) {
-      updateLoader(60, 'Parsing cached मोक्षोपाय text...');
-      state.data = parseMokshopayaText(text);
-      finishLoading();
-      return;
+      try {
+        updateLoader(60, 'Indexing cached मोक्षोपाय data...');
+        const parsed = buildDatabaseFromJson(JSON.parse(rawJson));
+        state.data = parsed.database;
+        state.allVerses = parsed.allVerses;
+        finishLoading();
+        return;
+      } catch (parseErr) {
+        console.warn('Cached mk_data.json invalid, re-fetching:', parseErr);
+      }
     }
 
-    // 2. Fetch fresh mk_data.txt if not in cache or if server file has changed
-    const downloadMsg = text ? 'Updating to new mk_data.txt (7.8 MB)...' : 'Downloading mk_data.txt (7.8 MB)...';
-    updateLoader(35, downloadMsg);
+    updateLoader(35, rawJson ? 'Updating mk_data.json...' : 'Downloading mk_data.json...');
     try {
-      const response = await fetch('./mk_data.txt', { cache: 'no-cache' });
+      const response = await fetch(DATA_URL, { cache: 'no-cache' });
       if (!response.ok) {
         throw new Error(`HTTP error ${response.status}`);
       }
-
       const newFingerprint = extractFingerprint(response);
+      rawJson = await response.text();
+      updateLoader(75, 'Indexing 29,908 verses across 7 प्रकरणानि...');
+      const parsed = buildDatabaseFromJson(JSON.parse(rawJson));
+      state.data = parsed.database;
+      state.allVerses = parsed.allVerses;
 
-      text = await response.text();
-      updateLoader(75, 'Parsing 29,908 verses across 7 प्रकरणानि...');
-      state.data = parseMokshopayaText(text);
-
-      await setCachedText(text);
+      await setCachedText(rawJson);
       if (newFingerprint) {
-        localStorage.setItem('mk_data_fingerprint', newFingerprint);
+        localStorage.setItem(FP_KEY, newFingerprint);
       }
 
       finishLoading();
     } catch (err) {
       console.warn('Network fetch failed:', err);
-      // If we had old cached text, use it as fallback rather than failing
-      if (text) {
-        updateLoader(75, 'Using cached text fallback...');
-        state.data = parseMokshopayaText(text);
-        finishLoading();
-        return;
+      if (rawJson) {
+        try {
+          updateLoader(75, 'Using cached data fallback...');
+          const parsed = buildDatabaseFromJson(JSON.parse(rawJson));
+          state.data = parsed.database;
+          state.allVerses = parsed.allVerses;
+          finishLoading();
+          return;
+        } catch (fallbackErr) {
+          console.warn('Cached fallback invalid:', fallbackErr);
+        }
       }
-      // If running under file:// or network failed without cache, offer file picker
-      el.loaderStatus.textContent = 'Unable to fetch automatically. Please select mk_data.txt:';
+      el.loaderStatus.textContent = 'Unable to fetch automatically. Please select mk_data.json:';
       el.filePickerFallback.classList.remove('hidden');
     }
   }
@@ -512,7 +557,7 @@
     state.activeTranslationRef = verseObj.refAscii;
     el.translationVerseRef.textContent = verseObj.refDev;
     el.translationAsciiRef.textContent = verseObj.refAscii;
-    el.translationSanskritPreview.textContent = verseObj.fullText;
+    el.translationSanskritPreview.textContent = getVerseFullText(verseObj);
     el.translationText.innerHTML = formatTranslationHtml(translation);
 
     if (el.btnTrPrev) el.btnTrPrev.disabled = !getAdjacentVerse(verseObj.refAscii, -1);
@@ -566,7 +611,7 @@
     if (!tr) return;
     const verseObj = state.allVerses.find(v => v.refAscii === state.activeTranslationRef);
     const refLabel = verseObj ? verseObj.refDev : state.activeTranslationRef;
-    const textToCopy = `${verseObj ? verseObj.fullText + '\n\n' : ''}${tr}\n\n[मोक्षोपायः ${refLabel}]`;
+    const textToCopy = `${verseObj ? getVerseFullText(verseObj) + '\n\n' : ''}${tr}\n\n[मोक्षोपायः ${refLabel}]`;
     const langLabel = lang === 'hi' ? 'हिन्दी अनुवाद' : 'English translation';
     navigator.clipboard.writeText(textToCopy).then(() => {
       showToast(`अनुवादः प्रतिलिखितः (${langLabel} ${state.activeTranslationRef} copied)`);
@@ -656,9 +701,9 @@
     let displayVerses = verses;
 
     if (query) {
-      const q = query.toLowerCase();
+      const q = normalizeForSearch(query);
       displayVerses = verses.filter(v =>
-        v.fullText.toLowerCase().includes(q) ||
+        (q.length > 0 && getVerseSearchText(v).includes(q)) ||
         v.v === query ||
         v.vAscii === query
       );
@@ -708,8 +753,9 @@
         const linesContainer = document.createElement('div');
         linesContainer.className = 'verse-lines';
 
-        verseObj.lines.forEach((lineText, idx) => {
-          const isLastLine = (idx === verseObj.lines.length - 1);
+        const displayLines = getVerseLines(verseObj);
+        displayLines.forEach((lineText, idx) => {
+          const isLastLine = (idx === displayLines.length - 1);
           const lineDiv = document.createElement('div');
           lineDiv.className = 'verse-line';
 
@@ -790,11 +836,11 @@
   // Global Text Search (Across all 29,908 verses in all 7 Books)
   // ---------------------------------------------------------------------------
   function renderGlobalSearchResults(query) {
-    const q = query.toLowerCase();
+    const q = normalizeForSearch(query);
 
-    // Fast scanning across all 29,908 verses as-is without trimming
+    // Fast scanning across all 29,908 verses (ignoring 𑇈 separator)
     const matches = state.allVerses.filter(v =>
-      v.fullText.toLowerCase().includes(q) ||
+      (q.length > 0 && getVerseSearchText(v).includes(q)) ||
       v.refAscii === query ||
       v.refDev === query ||
       v.vAscii === query ||
@@ -869,8 +915,9 @@
       const linesContainer = document.createElement('div');
       linesContainer.className = 'verse-lines';
 
-      verseObj.lines.forEach((lineText, idx) => {
-        const isLastLine = (idx === verseObj.lines.length - 1);
+      const displayLines = getVerseLines(verseObj);
+      displayLines.forEach((lineText, idx) => {
+        const isLastLine = (idx === displayLines.length - 1);
         const lineDiv = document.createElement('div');
         lineDiv.className = 'verse-line';
 
@@ -956,6 +1003,12 @@
     return new RegExp(`\\s*॥\\s*[०-९0-9]+\\.[०-९0-9]+\\.${escaped}\\s*॥\\s*$`);
   }
 
+  const SEARCH_SEP_REGEX = /\u{111C8}/gu;
+
+  function normalizeForSearch(text) {
+    return String(text).replace(SEARCH_SEP_REGEX, '').toLowerCase();
+  }
+
   function formatVerseLine(lineText, query) {
     let rendered = lineText;
     if (query && query.length > 0) {
@@ -965,8 +1018,10 @@
   }
 
   function highlightMatch(text, query) {
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`(${escaped})`, 'gi');
+    const stripped = String(query).replace(SEARCH_SEP_REGEX, '');
+    if (!stripped) return text;
+    const chars = Array.from(stripped).map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const regex = new RegExp(`(${chars.join('\\u{111C8}*')})`, 'giu');
     return text.replace(regex, '<mark class="search-match">$1</mark>');
   }
 
@@ -1138,7 +1193,7 @@
   // Clipboard & Toast
   // ---------------------------------------------------------------------------
   function copyVerseToClipboard(verseObj) {
-    const textToCopy = `${verseObj.fullText}\n\n[मोक्षोपायः ${verseObj.refDev}]`;
+    const textToCopy = `${getVerseFullText(verseObj)}\n\n[मोक्षोपायः ${verseObj.refDev}]`;
     navigator.clipboard.writeText(textToCopy).then(() => {
       showToast(`श्लोकः प्रतिलिखितः (Verse ${verseObj.refDev} copied)`);
     }).catch(() => {
@@ -1299,6 +1354,37 @@
     el.btnClearSearch.addEventListener('click', clearSearchFilter);
     el.btnResetFilter.addEventListener('click', clearSearchFilter);
 
+    // Separator (विभाजक) toggle
+    if (el.sepGlyphBtn) {
+      el.sepGlyphBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSeparatorMode('separator');
+      });
+    }
+    if (el.sepSpaceBtn) {
+      el.sepSpaceBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSeparatorMode('space');
+      });
+    }
+    if (el.separatorSlider) {
+      el.separatorSlider.addEventListener('click', () => {
+        setSeparatorMode(state.separatorMode === 'space' ? 'separator' : 'space');
+      });
+      el.separatorSlider.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          setSeparatorMode('space');
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSeparatorMode('separator');
+        } else if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          setSeparatorMode(state.separatorMode === 'space' ? 'separator' : 'space');
+        }
+      });
+    }
+
     // Font size
     el.btnFontDec.addEventListener('click', () => adjustFontSize(-0.1));
     el.btnFontInc.addEventListener('click', () => adjustFontSize(0.1));
@@ -1370,10 +1456,17 @@
       const reader = new FileReader();
       reader.onload = (evt) => {
         const text = evt.target.result;
-        updateLoader(80, 'Parsing local file...');
-        state.data = parseMokshopayaText(text);
-        setCachedText(text);
-        finishLoading();
+        updateLoader(80, 'Indexing local file...');
+        try {
+          const parsed = buildDatabaseFromJson(JSON.parse(text));
+          state.data = parsed.database;
+          state.allVerses = parsed.allVerses;
+          setCachedText(text);
+          finishLoading();
+        } catch (err) {
+          console.error('Invalid JSON file:', err);
+          showToast('Invalid mk_data.json file');
+        }
       };
       reader.readAsText(file, 'utf-8');
     });

@@ -21,15 +21,15 @@
       <div class="progress-bar-container">
         <div id="loader-bar" class="progress-bar-fill"></div>
       </div>
-      <p id="loader-status" class="loader-status">Fetching mk_data.txt...</p>
+      <p id="loader-status" class="loader-status">Fetching mk_data.json...</p>
       
       <!-- Fallback file picker for file:// protocol restricted environments -->
       <div id="file-picker-fallback" class="file-picker-fallback hidden">
         <p class="file-warning">⚠️ Browser security restricts reading local files directly via <code>file://</code> protocol.</p>
         <label for="local-file-input" class="btn btn-primary file-btn">
-          📂 Select mk_data.txt from this folder
+          📂 Select mk_data.json from this folder
         </label>
-        <input type="file" id="local-file-input" accept=".txt" class="hidden-input">
+        <input type="file" id="local-file-input" accept=".json" class="hidden-input">
         <p class="file-hint">Or run: <code>python3 -m http.server 8000</code> and open <a href="http://localhost:8000">localhost:8000</a></p>
       </div>
     </div>
@@ -102,6 +102,16 @@
 
       <!-- Utility Actions -->
       <div class="utility-actions">
+        <!-- Separator (विभाजक) Toggle -->
+        <div class="separator-control" role="group" aria-label="विभाजक (Separator)">
+          <span class="separator-label" title="विभाजक (Separator)">विभाजक</span>
+          <div class="separator-slider" id="separator-slider" role="radiogroup" aria-label="Word separator style" tabindex="0">
+            <div class="separator-slider-thumb" aria-hidden="true"></div>
+            <button type="button" id="sep-glyph-btn" class="sep-btn active" role="radio" aria-checked="true" title="Show 𑇈 separator">𑇈</button>
+            <button type="button" id="sep-space-btn" class="sep-btn" role="radio" aria-checked="false" title="Show space separator">Space</button>
+          </div>
+        </div>
+
         <!-- Font Size Controls -->
         <div class="font-controls" role="group" aria-label="Text Size Controls">
           <button id="btn-font-dec" class="btn btn-sm btn-subtle" title="Decrease font size" aria-label="Decrease font size">A−</button>
